@@ -72,7 +72,7 @@ const PerformanceCalendar = () => {
     });
   }, [allTrades, currentYear, currentMonth, selectedPair, selectedStrategy, selectedSetup]);
 
-  // Build calendar days with P&L
+  // Build calendar days with P&L + trade counts
   const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
   const firstDayOfMonth = new Date(currentYear, currentMonth, 1).getDay(); // 0=Sunday
 
@@ -80,11 +80,16 @@ const PerformanceCalendar = () => {
     const map = new Map();
     filteredTrades.forEach(trade => {
       const day = new Date(trade.date).getDate();
-      if (!map.has(day)) map.set(day, { pnl: 0, count: 0, trades: [] });
+      if (!map.has(day)) map.set(day, { pnl: 0, count: 0, wins: 0, losses: 0, trades: [] });
       const entry = map.get(day);
       const amount = trade.outcome === 'win' ? riskReward : -1;
       entry.pnl += amount;
       entry.count += 1;
+      if (trade.outcome === 'win') {
+        entry.wins += 1;
+      } else {
+        entry.losses += 1;
+      }
       entry.trades.push(trade);
     });
     return map;
@@ -113,7 +118,7 @@ const PerformanceCalendar = () => {
     return weeksArr;
   }, [firstDayOfMonth, daysInMonth, dailyData]);
 
-  // Weekly totals
+  // Weekly totals (P&L)
   const weeklyTotals = useMemo(() => {
     return weeks.map(week => {
       let total = 0;
@@ -124,8 +129,35 @@ const PerformanceCalendar = () => {
     });
   }, [weeks]);
 
+  // Weekly summaries (trades / wins / losses)
+  const weeklySummaries = useMemo(() => {
+    return weeks.map(week => {
+      let trades = 0;
+      let wins = 0;
+      let losses = 0;
+      week.forEach(cell => {
+        if (cell && cell.info) {
+          trades += cell.info.count;
+          wins += cell.info.wins;
+          losses += cell.info.losses;
+        }
+      });
+      return { trades, wins, losses };
+    });
+  }, [weeks]);
+
   // Monthly total
   const monthlyTotal = useMemo(() => weeklyTotals.reduce((sum, t) => sum + t, 0), [weeklyTotals]);
+
+  // Monthly trade summary (total / wins / losses / percentages)
+  const monthlySummary = useMemo(() => {
+    const totalTrades = filteredTrades.length;
+    const wins = filteredTrades.filter(t => t.outcome === 'win').length;
+    const losses = totalTrades - wins;
+    const winPct = totalTrades > 0 ? (wins / totalTrades) * 100 : 0;
+    const lossPct = totalTrades > 0 ? (losses / totalTrades) * 100 : 0;
+    return { totalTrades, wins, losses, winPct, lossPct };
+  }, [filteredTrades]);
 
   // Navigation
   const goToPrevMonth = () => {
@@ -168,7 +200,7 @@ const PerformanceCalendar = () => {
 
   // Handle day click
   const handleDayClick = (day, info) => {
-    setSelectedDay({ day, info: info || { pnl: 0, count: 0, trades: [] } });
+    setSelectedDay({ day, info: info || { pnl: 0, count: 0, wins: 0, losses: 0, trades: [] } });
     setShowDayModal(true);
   };
 
@@ -271,56 +303,96 @@ const PerformanceCalendar = () => {
       {loading ? (
         <p>Loading...</p>
       ) : (
-        <div className="calendar-grid-wrapper">
-          <table className="calendar-table">
-            <thead>
-              <tr>
-                <th>Sun</th>
-                <th>Mon</th>
-                <th>Tue</th>
-                <th>Wed</th>
-                <th>Thu</th>
-                <th>Fri</th>
-                <th>Sat</th>
-                <th className="weekly-total-header">Week Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {weeks.map((week, weekIdx) => (
-                <tr key={weekIdx}>
-                  {week.map((cell, dayIdx) => {
-                    if (!cell) return <td key={dayIdx} className="empty-cell"></td>;
-                    const { day, info } = cell;
-                    const pnl = info ? info.pnl : 0;
-                    const bgClass = pnl > 0 ? 'bg-positive' : pnl < 0 ? 'bg-negative' : 'bg-neutral';
-                    return (
-                      <td
-                        key={dayIdx}
-                        className={`day-cell ${bgClass} clickable`}
-                        onClick={() => handleDayClick(day, info)}
-                        title={`Click for details`}
-                      >
-                        <div className="day-number">{day}</div>
-                        <div className="day-pnl">{info ? (pnl > 0 ? '+' : '') + pnl.toFixed(1) : ''}</div>
-                      </td>
-                    );
-                  })}
-                  <td className={`week-total ${weeklyTotals[weekIdx] > 0 ? 'bg-positive' : weeklyTotals[weekIdx] < 0 ? 'bg-negative' : 'bg-neutral'}`}>
-                    {weeklyTotals[weekIdx] > 0 ? '+' : ''}{weeklyTotals[weekIdx].toFixed(2)} R
+        <>
+          <div className="calendar-grid-wrapper">
+            <table className="calendar-table">
+              <thead>
+                <tr>
+                  <th>Sun</th>
+                  <th>Mon</th>
+                  <th>Tue</th>
+                  <th>Wed</th>
+                  <th>Thu</th>
+                  <th>Fri</th>
+                  <th>Sat</th>
+                  <th className="weekly-total-header">Week Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {weeks.map((week, weekIdx) => (
+                  <tr key={weekIdx}>
+                    {week.map((cell, dayIdx) => {
+                      if (!cell) return <td key={dayIdx} className="empty-cell"></td>;
+                      const { day, info } = cell;
+                      const pnl = info ? info.pnl : 0;
+                      const bgClass = pnl > 0 ? 'bg-positive' : pnl < 0 ? 'bg-negative' : 'bg-neutral';
+                      return (
+                        <td
+                          key={dayIdx}
+                          className={`day-cell ${bgClass} clickable`}
+                          onClick={() => handleDayClick(day, info)}
+                          title={`Click for details`}
+                        >
+                          <div className="day-number">{day}</div>
+                          <div className="day-pnl">{info ? (pnl > 0 ? '+' : '') + pnl.toFixed(1) : ''}</div>
+                          {info && (
+                            <div className="day-stats">
+                              <span className="day-total">T: {info.count}</span>
+                              <span className="day-wins">W: {info.wins}</span>
+                              <span className="day-losses">L: {info.losses}</span>
+                            </div>
+                          )}
+                        </td>
+                      );
+                    })}
+                    <td className={`week-total ${weeklyTotals[weekIdx] > 0 ? 'bg-positive' : weeklyTotals[weekIdx] < 0 ? 'bg-negative' : 'bg-neutral'}`}>
+                      <div className="week-total-pnl">
+                        {weeklyTotals[weekIdx] > 0 ? '+' : ''}{weeklyTotals[weekIdx].toFixed(2)} R
+                      </div>
+                      <div className="week-total-stats">
+                        <span className="week-total-total">T: {weeklySummaries[weekIdx].trades}</span>
+                        <span className="week-total-wins">W: {weeklySummaries[weekIdx].wins}</span>
+                        <span className="week-total-losses">L: {weeklySummaries[weekIdx].losses}</span>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colSpan="7" className="monthly-total-label">Monthly Total</td>
+                  <td className={`monthly-total-value ${monthlyTotal > 0 ? 'bg-positive' : monthlyTotal < 0 ? 'bg-negative' : 'bg-neutral'}`}>
+                    {monthlyTotal > 0 ? '+' : ''}{monthlyTotal.toFixed(2)} R
                   </td>
                 </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr>
-                <td colSpan="7" className="monthly-total-label">Monthly Total</td>
-                <td className={`monthly-total-value ${monthlyTotal > 0 ? 'bg-positive' : monthlyTotal < 0 ? 'bg-negative' : 'bg-neutral'}`}>
-                  {monthlyTotal > 0 ? '+' : ''}{monthlyTotal.toFixed(2)} R
-                </td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
+              </tfoot>
+            </table>
+          </div>
+
+          {/* Monthly trade summary */}
+          <div className="calendar-summary">
+            <div className="summary-card summary-total">
+              <span className="summary-label">Total Trades</span>
+              <span className="summary-value">{monthlySummary.totalTrades}</span>
+            </div>
+            <div className="summary-card summary-wins">
+              <span className="summary-label">Winning Trades</span>
+              <span className="summary-value">{monthlySummary.wins}</span>
+            </div>
+            <div className="summary-card summary-losses">
+              <span className="summary-label">Losing Trades</span>
+              <span className="summary-value">{monthlySummary.losses}</span>
+            </div>
+            <div className="summary-card summary-win-pct">
+              <span className="summary-label">Win Rate</span>
+              <span className="summary-value">{monthlySummary.winPct.toFixed(1)}%</span>
+            </div>
+            <div className="summary-card summary-loss-pct">
+              <span className="summary-label">Loss Rate</span>
+              <span className="summary-value">{monthlySummary.lossPct.toFixed(1)}%</span>
+            </div>
+          </div>
+        </>
       )}
 
       {/* Day detail modal */}
@@ -332,6 +404,7 @@ const PerformanceCalendar = () => {
               <p>Net P&L for day: <span className={selectedDayInfo.pnl >= 0 ? 'positive-text' : 'negative-text'}>
                 {selectedDayInfo.pnl > 0 ? '+' : ''}{selectedDayInfo.pnl.toFixed(2)} R
               </span></p>
+              <p>Total trades: <strong>{selectedDayInfo.count}</strong> | Winning: <span className="positive-text">{selectedDayInfo.wins}</span> | Losing: <span className="negative-text">{selectedDayInfo.losses}</span></p>
               <p>Cumulative P&L (All) up to this day: <span className={cumulativeUpToSelectedDay >= 0 ? 'positive-text' : 'negative-text'}>
                 {cumulativeUpToSelectedDay > 0 ? '+' : ''}{cumulativeUpToSelectedDay.toFixed(2)} R
               </span></p>

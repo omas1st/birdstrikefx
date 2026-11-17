@@ -165,6 +165,31 @@
   font-weight: 600;
 }
 
+/* Day trade count stats (horizontal) */
+.day-stats {
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 0.7rem;
+  line-height: 1.15;
+  font-weight: 500;
+}
+
+.day-total {
+  color: #ddd;
+}
+
+.day-wins {
+  color: #4caf50;
+}
+
+.day-losses {
+  color: #f44336;
+}
+
 /* Background colour classes for containers */
 .bg-positive {
   background-color: rgba(76, 175, 80, 0.2); /* green tint */
@@ -191,6 +216,40 @@
   font-size: 0.95rem;
 }
 
+.week-total {
+  min-width: 90px;
+}
+
+.week-total-pnl {
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+/* Week total T/W/L stats (horizontal) */
+.week-total-stats {
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 0.7rem;
+  line-height: 1.15;
+  font-weight: 500;
+}
+
+.week-total-total {
+  color: #ddd;
+}
+
+.week-total-wins {
+  color: #4caf50;
+}
+
+.week-total-losses {
+  color: #f44336;
+}
+
 .weekly-total-header {
   color: #ffa726;
 }
@@ -215,6 +274,79 @@
 .clickable:hover {
   transform: scale(1.05);
   box-shadow: 0 0 8px rgba(79, 195, 247, 0.5);
+}
+
+/* Monthly trade summary */
+.calendar-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 20px;
+  padding: 16px 20px;
+  background: #1a1a2e;
+  border: 1px solid #2d2d44;
+  border-radius: 12px;
+}
+
+.summary-card {
+  flex: 1 1 120px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: #252540;
+  border-left: 4px solid #4fc3f7;
+}
+
+.summary-label {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #aaa;
+}
+
+.summary-value {
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: #ddd;
+}
+
+.summary-total {
+  border-left-color: #4fc3f7;
+}
+
+.summary-wins {
+  border-left-color: #4caf50;
+}
+
+.summary-wins .summary-value {
+  color: #4caf50;
+}
+
+.summary-losses {
+  border-left-color: #f44336;
+}
+
+.summary-losses .summary-value {
+  color: #f44336;
+}
+
+.summary-win-pct {
+  border-left-color: #8bc34a;
+}
+
+.summary-win-pct .summary-value {
+  color: #8bc34a;
+}
+
+.summary-loss-pct {
+  border-left-color: #ff7043;
+}
+
+.summary-loss-pct .summary-value {
+  color: #ff7043;
 }
 
 /* Modal overlay (reuse if you already have it from TradesData) */
