@@ -18,6 +18,80 @@ const monthNames = [
   'July', 'August', 'September', 'October', 'November', 'December'
 ];
 
+// ===== Strategy short-name configuration =====
+// The short names used in 2-strategy combinations.
+const KNOWN_SHORT_NAMES = ['BRC', 'HSS', 'LSR', 'TRC'];
+
+// Map full strategy names -> short names.
+// If your strategies are stored with full names, add them here.
+// Example:
+//   'Break and Retest Confirmation': 'BRC',
+//   'Higher Swing Structure': 'HSS',
+//   'Liquidity Sweep Reversal': 'LSR',
+//   'Trend Reversal Continuation': 'TRC',
+const STRATEGY_SHORT_NAMES = {
+  // Add your full-name mappings here if needed.
+};
+
+const getShortStrategyName = (name) => {
+  if (!name) return '';
+  const trimmed = String(name).trim();
+  const upper = trimmed.toUpperCase();
+
+  // 1. Explicit mapping (full name or uppercase key)
+  if (STRATEGY_SHORT_NAMES[trimmed]) return STRATEGY_SHORT_NAMES[trimmed];
+  if (STRATEGY_SHORT_NAMES[upper]) return STRATEGY_SHORT_NAMES[upper];
+
+  // 2. Already a known short name
+  if (KNOWN_SHORT_NAMES.includes(upper)) return upper;
+
+  // 3. Token match inside the name (e.g. "BRC Setup" -> "BRC")
+  for (const short of KNOWN_SHORT_NAMES) {
+    const re = new RegExp(`(^|[^A-Z])${short}([^A-Z]|$)`);
+    if (re.test(upper)) return short;
+  }
+
+  // 4. Fallback: initials of each word, or first 4 letters for single word
+  const words = trimmed.split(/\s+/);
+  if (words.length === 1) {
+    return trimmed.length > 4 ? trimmed.slice(0, 4).toUpperCase() : trimmed.toUpperCase();
+  }
+  return words.map(w => (w[0] || '').toUpperCase()).join('');
+};
+
+// Helpers for Monthly Summary
+const normalizeOutcome = (trade) => {
+  const raw = String(trade.outcome || trade.result || '').toLowerCase().trim();
+  if (raw === 'win' || raw === 'won' || raw === 'w') return 'win';
+  if (raw === 'loss' || raw === 'lose' || raw === 'lost' || raw === 'l') return 'loss';
+  if (raw === 'be' || raw === 'breakeven' || raw === 'break-even' || raw === 'break even') return 'be';
+  if (raw === 'unresolved' || raw === 'open' || raw === 'pending' || raw === 'unres') return 'unresolved';
+  return 'loss';
+};
+
+const isUnresolvedTrade = (trade, normalizedOutcome) => {
+  if (normalizedOutcome === 'unresolved') return true;
+  if (trade.unresolved === true || trade.resolved === false) return true;
+  return false;
+};
+
+const getTradeR = (trade, defaultRiskReward, normalizedOutcome) => {
+  const direct =
+    trade.postedR ?? trade.posted_r ?? trade.rMultiple ?? trade.pnlR ?? trade.pnl_r;
+  if (direct !== undefined && direct !== null && direct !== '') {
+    return Number(direct);
+  }
+  if (normalizedOutcome === 'win') return defaultRiskReward;
+  if (normalizedOutcome === 'be' || normalizedOutcome === 'unresolved') return 0;
+  return -1;
+};
+
+const formatR = (val) => {
+  const num = Number(val) || 0;
+  const sign = num > 0 ? '+' : '';
+  return `${sign}${num.toFixed(2)}R`;
+};
+
 const PerformanceCalendar = () => {
   const [allTrades, setAllTrades] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -35,6 +109,10 @@ const PerformanceCalendar = () => {
   const [selectedDay, setSelectedDay] = useState(null); // { day, info }
   const [showDayModal, setShowDayModal] = useState(false);
 
+  // Monthly summary modal state
+  const [showMonthlySummary, setShowMonthlySummary] = useState(false);
+  const [summaryYear, setSummaryYear] = useState(new Date().getFullYear());
+
   useEffect(() => {
     const fetchAllTrades = async () => {
       setLoading(true);
@@ -51,8 +129,36 @@ const PerformanceCalendar = () => {
   }, []);
 
   // Unique filter options
-  const uniquePairs = useMemo(() => ['All', ...new Set(allTrades.map(t => t.pair))].sort(), [allTrades]);
-  const uniqueStrategies = useMemo(() => ['All', ...new Set(allTrades.map(t => t.strategy))].sort(), [allTrades]);
+  const uniquePairs = useMemo(
+    () => ['All', ...new Set(allTrades.map(t => t.pair).filter(Boolean))].sort(),
+    [allTrades]
+  );
+
+  const uniqueStrategies = useMemo(
+    () => ['All', ...new Set(allTrades.map(t => t.strategy).filter(Boolean))].sort(),
+    [allTrades]
+  );
+
+  // Build 2-strategy combination options (short labels like "BRC + HSS")
+  const strategyFilterOptions = useMemo(() => {
+    const singles = uniqueStrategies.filter(s => s !== 'All');
+    const combos = [];
+    for (let i = 0; i < singles.length; i++) {
+      for (let j = i + 1; j < singles.length; j++) {
+        const a = singles[i];
+        const b = singles[j];
+        const shortA = getShortStrategyName(a);
+        const shortB = getShortStrategyName(b);
+        combos.push({
+          value: `combo::${a}||${b}`,
+          label: `${shortA} + ${shortB}`,
+        });
+      }
+    }
+    combos.sort((x, y) => x.label.localeCompare(y.label));
+    return { singles, combos };
+  }, [uniqueStrategies]);
+
   const uniqueSetups = useMemo(() => {
     const setups = allTrades.map(t => `${t.pair}||${t.strategy}`);
     return ['All', ...new Set(setups)].sort();
@@ -64,13 +170,32 @@ const PerformanceCalendar = () => {
       const d = new Date(trade.date);
       const inMonth = d.getFullYear() === currentYear && d.getMonth() === currentMonth;
 
-      let matchPair = selectedPair === 'All' || trade.pair === selectedPair;
-      let matchStrategy = selectedStrategy === 'All' || trade.strategy === selectedStrategy;
-      let matchSetup = selectedSetup === 'All' || `${trade.pair}||${trade.strategy}` === selectedSetup;
+      const matchPair = selectedPair === 'All' || trade.pair === selectedPair;
+
+      let matchStrategy = true;
+      if (selectedStrategy !== 'All') {
+        if (selectedStrategy.startsWith('combo::')) {
+          const comboStr = selectedStrategy.slice('combo::'.length);
+          const comboStrategies = comboStr.split('||');
+          matchStrategy = comboStrategies.includes(trade.strategy);
+        } else {
+          matchStrategy = trade.strategy === selectedStrategy;
+        }
+      }
+
+      const matchSetup =
+        selectedSetup === 'All' || `${trade.pair}||${trade.strategy}` === selectedSetup;
 
       return inMonth && matchPair && matchStrategy && matchSetup;
     });
-  }, [allTrades, currentYear, currentMonth, selectedPair, selectedStrategy, selectedSetup]);
+  }, [
+    allTrades,
+    currentYear,
+    currentMonth,
+    selectedPair,
+    selectedStrategy,
+    selectedSetup,
+  ]);
 
   // Build calendar days with P&L + trade counts
   const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
@@ -147,7 +272,10 @@ const PerformanceCalendar = () => {
   }, [weeks]);
 
   // Monthly total
-  const monthlyTotal = useMemo(() => weeklyTotals.reduce((sum, t) => sum + t, 0), [weeklyTotals]);
+  const monthlyTotal = useMemo(
+    () => weeklyTotals.reduce((sum, t) => sum + t, 0),
+    [weeklyTotals]
+  );
 
   // Monthly trade summary (total / wins / losses / percentages)
   const monthlySummary = useMemo(() => {
@@ -200,7 +328,10 @@ const PerformanceCalendar = () => {
 
   // Handle day click
   const handleDayClick = (day, info) => {
-    setSelectedDay({ day, info: info || { pnl: 0, count: 0, wins: 0, losses: 0, trades: [] } });
+    setSelectedDay({
+      day,
+      info: info || { pnl: 0, count: 0, wins: 0, losses: 0, trades: [] },
+    });
     setShowDayModal(true);
   };
 
@@ -237,16 +368,118 @@ const PerformanceCalendar = () => {
 
   // Encouragement comment
   const getEncouragement = (cumulative) => {
-    if (cumulative > 0) return "Great job! Keep up the discipline and let your winners run.";
-    if (cumulative < 0) return "Stay focused. Review your losing trades and stick to your plan.";
-    return "A balanced day. Stay consistent and keep learning.";
+    if (cumulative > 0)
+      return 'Great job! Keep up the discipline and let your winners run.';
+    if (cumulative < 0)
+      return 'Stay focused. Review your losing trades and stick to your plan.';
+    return 'A balanced day. Stay consistent and keep learning.';
   };
+
+  // Open Monthly Summary modal
+  const openMonthlySummary = () => {
+    setSummaryYear(currentYear);
+    setShowMonthlySummary(true);
+  };
+
+  const closeMonthlySummary = () => {
+    setShowMonthlySummary(false);
+  };
+
+  // Build year-wide monthly summary data
+  const yearlyMonthlySummary = useMemo(() => {
+    const monthBuckets = Array.from({ length: 12 }, (_, idx) => ({
+      monthIndex: idx,
+      monthName: monthNames[idx],
+      r: 0,
+      trades: 0,
+      wins: 0,
+      losses: 0,
+      be: 0,
+      unresolved: 0,
+    }));
+
+    allTrades.forEach((trade) => {
+      const d = new Date(trade.date);
+      if (Number.isNaN(d.getTime())) return;
+      if (d.getFullYear() !== summaryYear) return;
+
+      const mIdx = d.getMonth();
+      const bucket = monthBuckets[mIdx];
+      const normalizedOutcome = normalizeOutcome(trade);
+      const unresolved = isUnresolvedTrade(trade, normalizedOutcome);
+
+      const rValue = getTradeR(trade, riskReward, normalizedOutcome);
+
+      bucket.r += rValue;
+      bucket.trades += 1;
+
+      if (normalizedOutcome === 'win') bucket.wins += 1;
+      else if (normalizedOutcome === 'loss') bucket.losses += 1;
+      else if (normalizedOutcome === 'be') bucket.be += 1;
+
+      if (unresolved) bucket.unresolved += 1;
+    });
+
+    const totals = monthBuckets.reduce(
+      (acc, m) => {
+        acc.r += m.r;
+        acc.trades += m.trades;
+        acc.wins += m.wins;
+        acc.losses += m.losses;
+        acc.be += m.be;
+        acc.unresolved += m.unresolved;
+        return acc;
+      },
+      { r: 0, trades: 0, wins: 0, losses: 0, be: 0, unresolved: 0 }
+    );
+
+    return { monthBuckets, totals };
+  }, [allTrades, summaryYear, riskReward]);
 
   const selectedDayInfo = selectedDay?.info;
 
+  // Extra stats for Monthly Summary modal
+  const summaryExtraStats = useMemo(() => {
+    const { monthBuckets, totals } = yearlyMonthlySummary;
+    const winRate = totals.trades > 0 ? (totals.wins / totals.trades) * 100 : 0;
+    const avgTradesPerMonth = totals.trades / 12;
+
+    const activeMonths = monthBuckets.filter(m => m.trades > 0);
+    let bestMonth = null;
+    let worstMonth = null;
+
+    activeMonths.forEach((m) => {
+      if (!bestMonth || m.r > bestMonth.r) bestMonth = m;
+      if (!worstMonth || m.r < worstMonth.r) worstMonth = m;
+    });
+
+    return {
+      winRate,
+      avgTradesPerMonth,
+      bestMonth,
+      worstMonth,
+    };
+  }, [yearlyMonthlySummary]);
+
+  // Display label for the currently selected strategy (short for combos)
+  const strategyDisplayLabel = useMemo(() => {
+    if (selectedStrategy === 'All') return 'All';
+    if (selectedStrategy.startsWith('combo::')) {
+      const comboStr = selectedStrategy.slice('combo::'.length);
+      const [a, b] = comboStr.split('||');
+      return `${getShortStrategyName(a)} + ${getShortStrategyName(b)}`;
+    }
+    return getShortStrategyName(selectedStrategy);
+  }, [selectedStrategy]);
+
   return (
     <div className="performance-calendar-container">
-      <h2>Performance Calendar</h2>
+      <div className="calendar-header-row">
+        <h2>Performance Calendar</h2>
+        <button className="monthly-summary-btn" onClick={openMonthlySummary}>
+          Monthly Summary
+        </button>
+      </div>
 
       {/* Filters */}
       <div className="calendar-filters">
@@ -255,11 +488,30 @@ const PerformanceCalendar = () => {
             {uniquePairs.map(p => <option key={p} value={p}>{p}</option>)}
           </select>
         </label>
+
         <label>Strategy:
-          <select value={selectedStrategy} onChange={(e) => setSelectedStrategy(e.target.value)}>
-            {uniqueStrategies.map(s => <option key={s} value={s}>{s}</option>)}
+          <select
+            className="strategy-select"
+            value={selectedStrategy}
+            title={strategyDisplayLabel}
+            onChange={(e) => setSelectedStrategy(e.target.value)}
+          >
+            <option value="All">All</option>
+            {strategyFilterOptions.singles.map(s => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+            {strategyFilterOptions.combos.length > 0 && (
+              <optgroup label="2-Strategy Combinations">
+                {strategyFilterOptions.combos.map(combo => (
+                  <option key={combo.value} value={combo.value}>
+                    {combo.label}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </label>
+
         <label>Setup:
           <select value={selectedSetup} onChange={(e) => setSelectedSetup(e.target.value)}>
             {uniqueSetups.map(s => {
@@ -268,11 +520,15 @@ const PerformanceCalendar = () => {
             })}
           </select>
         </label>
+
         <label>Risk-Reward:
           <select value={riskReward} onChange={(e) => setRiskReward(Number(e.target.value))}>
-            {ratioOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+            {ratioOptions.map(opt => (
+              <option key={opt.value} value={opt.value}>{opt.label}</option>
+            ))}
           </select>
         </label>
+
         <button className="clear-filters-btn" onClick={handleClearFilters}>Clear All</button>
       </div>
 
@@ -289,13 +545,23 @@ const PerformanceCalendar = () => {
       {showMonthPicker && (
         <div className="month-picker">
           <div className="month-picker-controls">
-            <select value={currentMonth} onChange={(e) => handleMonthYearChange(Number(e.target.value), currentYear)}>
-              {monthNames.map((m, idx) => <option key={idx} value={idx}>{m}</option>)}
+            <select
+              value={currentMonth}
+              onChange={(e) => handleMonthYearChange(Number(e.target.value), currentYear)}
+            >
+              {monthNames.map((m, idx) => (
+                <option key={idx} value={idx}>{m}</option>
+              ))}
             </select>
-            <select value={currentYear} onChange={(e) => handleMonthYearChange(currentMonth, Number(e.target.value))}>
+            <select
+              value={currentYear}
+              onChange={(e) => handleMonthYearChange(currentMonth, Number(e.target.value))}
+            >
               {yearList.map(y => <option key={y} value={y}>{y}</option>)}
             </select>
-            <button className="picker-done-btn" onClick={() => setShowMonthPicker(false)}>Done</button>
+            <button className="picker-done-btn" onClick={() => setShowMonthPicker(false)}>
+              Done
+            </button>
           </div>
         </div>
       )}
@@ -325,16 +591,19 @@ const PerformanceCalendar = () => {
                       if (!cell) return <td key={dayIdx} className="empty-cell"></td>;
                       const { day, info } = cell;
                       const pnl = info ? info.pnl : 0;
-                      const bgClass = pnl > 0 ? 'bg-positive' : pnl < 0 ? 'bg-negative' : 'bg-neutral';
+                      const bgClass =
+                        pnl > 0 ? 'bg-positive' : pnl < 0 ? 'bg-negative' : 'bg-neutral';
                       return (
                         <td
                           key={dayIdx}
                           className={`day-cell ${bgClass} clickable`}
                           onClick={() => handleDayClick(day, info)}
-                          title={`Click for details`}
+                          title="Click for details"
                         >
                           <div className="day-number">{day}</div>
-                          <div className="day-pnl">{info ? (pnl > 0 ? '+' : '') + pnl.toFixed(1) : ''}</div>
+                          <div className="day-pnl">
+                            {info ? (pnl > 0 ? '+' : '') + pnl.toFixed(1) : ''}
+                          </div>
                           {info && (
                             <div className="day-stats">
                               <span className="day-total">T: {info.count}</span>
@@ -345,14 +614,29 @@ const PerformanceCalendar = () => {
                         </td>
                       );
                     })}
-                    <td className={`week-total ${weeklyTotals[weekIdx] > 0 ? 'bg-positive' : weeklyTotals[weekIdx] < 0 ? 'bg-negative' : 'bg-neutral'}`}>
+                    <td
+                      className={`week-total ${
+                        weeklyTotals[weekIdx] > 0
+                          ? 'bg-positive'
+                          : weeklyTotals[weekIdx] < 0
+                          ? 'bg-negative'
+                          : 'bg-neutral'
+                      }`}
+                    >
                       <div className="week-total-pnl">
-                        {weeklyTotals[weekIdx] > 0 ? '+' : ''}{weeklyTotals[weekIdx].toFixed(2)} R
+                        {weeklyTotals[weekIdx] > 0 ? '+' : ''}
+                        {weeklyTotals[weekIdx].toFixed(2)} R
                       </div>
                       <div className="week-total-stats">
-                        <span className="week-total-total">T: {weeklySummaries[weekIdx].trades}</span>
-                        <span className="week-total-wins">W: {weeklySummaries[weekIdx].wins}</span>
-                        <span className="week-total-losses">L: {weeklySummaries[weekIdx].losses}</span>
+                        <span className="week-total-total">
+                          T: {weeklySummaries[weekIdx].trades}
+                        </span>
+                        <span className="week-total-wins">
+                          W: {weeklySummaries[weekIdx].wins}
+                        </span>
+                        <span className="week-total-losses">
+                          L: {weeklySummaries[weekIdx].losses}
+                        </span>
                       </div>
                     </td>
                   </tr>
@@ -361,8 +645,17 @@ const PerformanceCalendar = () => {
               <tfoot>
                 <tr>
                   <td colSpan="7" className="monthly-total-label">Monthly Total</td>
-                  <td className={`monthly-total-value ${monthlyTotal > 0 ? 'bg-positive' : monthlyTotal < 0 ? 'bg-negative' : 'bg-neutral'}`}>
-                    {monthlyTotal > 0 ? '+' : ''}{monthlyTotal.toFixed(2)} R
+                  <td
+                    className={`monthly-total-value ${
+                      monthlyTotal > 0
+                        ? 'bg-positive'
+                        : monthlyTotal < 0
+                        ? 'bg-negative'
+                        : 'bg-neutral'
+                    }`}
+                  >
+                    {monthlyTotal > 0 ? '+' : ''}
+                    {monthlyTotal.toFixed(2)} R
                   </td>
                 </tr>
               </tfoot>
@@ -398,19 +691,44 @@ const PerformanceCalendar = () => {
       {/* Day detail modal */}
       {showDayModal && selectedDay && (
         <div className="modal-overlay" onClick={closeDayModal}>
-          <div className="modal-content day-detail-modal" onClick={(e) => e.stopPropagation()}>
-            <h3>Day Details: {selectedDay.day} {monthName} {currentYear}</h3>
+          <div
+            className="modal-content day-detail-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3>
+              Day Details: {selectedDay.day} {monthName} {currentYear}
+            </h3>
             <div className="day-summary">
-              <p>Net P&L for day: <span className={selectedDayInfo.pnl >= 0 ? 'positive-text' : 'negative-text'}>
-                {selectedDayInfo.pnl > 0 ? '+' : ''}{selectedDayInfo.pnl.toFixed(2)} R
-              </span></p>
-              <p>Total trades: <strong>{selectedDayInfo.count}</strong> | Winning: <span className="positive-text">{selectedDayInfo.wins}</span> | Losing: <span className="negative-text">{selectedDayInfo.losses}</span></p>
-              <p>Cumulative P&L (All) up to this day: <span className={cumulativeUpToSelectedDay >= 0 ? 'positive-text' : 'negative-text'}>
-                {cumulativeUpToSelectedDay > 0 ? '+' : ''}{cumulativeUpToSelectedDay.toFixed(2)} R
-              </span></p>
-              <p>Cumulative P&L (Entered) up to this day: <span className={cumulativeEnteredUpToSelectedDay >= 0 ? 'positive-text' : 'negative-text'}>
-                {cumulativeEnteredUpToSelectedDay > 0 ? '+' : ''}{cumulativeEnteredUpToSelectedDay.toFixed(2)} R
-              </span></p>
+              <p>
+                Net P&L for day:{' '}
+                <span className={selectedDayInfo.pnl >= 0 ? 'positive-text' : 'negative-text'}>
+                  {selectedDayInfo.pnl > 0 ? '+' : ''}
+                  {selectedDayInfo.pnl.toFixed(2)} R
+                </span>
+              </p>
+              <p>
+                Total trades: <strong>{selectedDayInfo.count}</strong> | Winning:{' '}
+                <span className="positive-text">{selectedDayInfo.wins}</span> | Losing:{' '}
+                <span className="negative-text">{selectedDayInfo.losses}</span>
+              </p>
+              <p>
+                Cumulative P&L (All) up to this day:{' '}
+                <span className={cumulativeUpToSelectedDay >= 0 ? 'positive-text' : 'negative-text'}>
+                  {cumulativeUpToSelectedDay > 0 ? '+' : ''}
+                  {cumulativeUpToSelectedDay.toFixed(2)} R
+                </span>
+              </p>
+              <p>
+                Cumulative P&L (Entered) up to this day:{' '}
+                <span
+                  className={
+                    cumulativeEnteredUpToSelectedDay >= 0 ? 'positive-text' : 'negative-text'
+                  }
+                >
+                  {cumulativeEnteredUpToSelectedDay > 0 ? '+' : ''}
+                  {cumulativeEnteredUpToSelectedDay.toFixed(2)} R
+                </span>
+              </p>
             </div>
 
             {selectedDayInfo.trades.length > 0 ? (
@@ -421,10 +739,12 @@ const PerformanceCalendar = () => {
                       <strong>Setup:</strong> {trade.pair} + {trade.strategy}
                     </div>
                     <div className="trade-line">
-                      <strong>Pair:</strong> {trade.pair} | <strong>Strategy:</strong> {trade.strategy}
+                      <strong>Pair:</strong> {trade.pair} | <strong>Strategy:</strong>{' '}
+                      {trade.strategy}
                     </div>
                     <div className="trade-line">
-                      <strong>Outcome:</strong> {trade.outcome} | <strong>Entered:</strong> {trade.entered ? 'Yes' : 'No'}
+                      <strong>Outcome:</strong> {trade.outcome} | <strong>Entered:</strong>{' '}
+                      {trade.entered ? 'Yes' : 'No'}
                     </div>
                     <div className="trade-line">
                       <strong>Comment:</strong> {trade.reason || 'A+ setup'}
@@ -440,7 +760,152 @@ const PerformanceCalendar = () => {
               {getEncouragement(cumulativeUpToSelectedDay)}
             </div>
 
-            <button className="close-modal-btn" onClick={closeDayModal}>Close</button>
+            <button className="close-modal-btn" onClick={closeDayModal}>
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Monthly Summary modal */}
+      {showMonthlySummary && (
+        <div className="modal-overlay" onClick={closeMonthlySummary}>
+          <div
+            className="modal-content monthly-summary-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="monthly-summary-header">
+              <h3>Monthly summary</h3>
+              <div className="summary-year-controls">
+                <button
+                  className="year-nav-btn"
+                  onClick={() => setSummaryYear(y => y - 1)}
+                  title="Previous Year"
+                >
+                  ←
+                </button>
+                <select
+                  className="summary-year-select"
+                  value={summaryYear}
+                  onChange={(e) => setSummaryYear(Number(e.target.value))}
+                >
+                  {yearList.map(y => (
+                    <option key={y} value={y}>{y}</option>
+                  ))}
+                </select>
+                <button
+                  className="year-nav-btn"
+                  onClick={() => setSummaryYear(y => y + 1)}
+                  title="Next Year"
+                >
+                  →
+                </button>
+              </div>
+            </div>
+
+            <div className="summary-table-wrapper">
+              <table className="monthly-summary-table">
+                <thead>
+                  <tr>
+                    <th className="col-month">Month</th>
+                    <th className="col-r">R</th>
+                    <th className="col-trades">Trades</th>
+                    <th className="col-wlbe">W/L/BE</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {yearlyMonthlySummary.monthBuckets.map((m) => (
+                    <tr key={m.monthIndex}>
+                      <td className="col-month">{m.monthName}</td>
+                      <td
+                        className={`col-r ${
+                          m.r > 0 ? 'r-positive' : m.r < 0 ? 'r-negative' : 'r-neutral'
+                        }`}
+                      >
+                        {formatR(m.r)}
+                      </td>
+                      <td className="col-trades">{m.trades}</td>
+                      <td className="col-wlbe">
+                        {m.wins}W / {m.losses}L / {m.be}BE
+                        {m.unresolved > 0 ? ` (${m.unresolved} unres.)` : ''}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="summary-ytd-row">
+                    <td className="col-month">YTD {summaryYear}</td>
+                    <td
+                      className={`col-r ${
+                        yearlyMonthlySummary.totals.r > 0
+                          ? 'r-positive'
+                          : yearlyMonthlySummary.totals.r < 0
+                          ? 'r-negative'
+                          : 'r-neutral'
+                      }`}
+                    >
+                      {formatR(yearlyMonthlySummary.totals.r)}
+                    </td>
+                    <td className="col-trades">{yearlyMonthlySummary.totals.trades}</td>
+                    <td className="col-wlbe">
+                      {yearlyMonthlySummary.totals.wins}W /{' '}
+                      {yearlyMonthlySummary.totals.losses}L /{' '}
+                      {yearlyMonthlySummary.totals.be}BE
+                      {yearlyMonthlySummary.totals.unresolved > 0
+                        ? ` (${yearlyMonthlySummary.totals.unresolved} unres.)`
+                        : ''}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            {/* Helpful extra information */}
+            <div className="monthly-summary-extra">
+              <div className="extra-stat">
+                <span className="extra-stat-label">Win Rate</span>
+                <span className="extra-stat-value">
+                  {summaryExtraStats.winRate.toFixed(1)}%
+                </span>
+              </div>
+              <div className="extra-stat">
+                <span className="extra-stat-label">Avg Trades / Month</span>
+                <span className="extra-stat-value">
+                  {summaryExtraStats.avgTradesPerMonth.toFixed(1)}
+                </span>
+              </div>
+              <div className="extra-stat">
+                <span className="extra-stat-label">Best Month</span>
+                <span className="extra-stat-value">
+                  {summaryExtraStats.bestMonth
+                    ? `${summaryExtraStats.bestMonth.monthName} (${formatR(
+                        summaryExtraStats.bestMonth.r
+                      )})`
+                    : '—'}
+                </span>
+              </div>
+              <div className="extra-stat">
+                <span className="extra-stat-label">Worst Month</span>
+                <span className="extra-stat-value">
+                  {summaryExtraStats.worstMonth
+                    ? `${summaryExtraStats.worstMonth.monthName} (${formatR(
+                        summaryExtraStats.worstMonth.r
+                      )})`
+                    : '—'}
+                </span>
+              </div>
+            </div>
+
+            <div className="monthly-summary-footer">
+              <p className="summary-note">
+                Showing all trades for {summaryYear}. R uses trade R values where available;
+                otherwise falls back to the selected Risk-Reward (
+                {ratioOptions.find(o => o.value === riskReward)?.label || riskReward}).
+              </p>
+              <button className="close-modal-btn" onClick={closeMonthlySummary}>
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

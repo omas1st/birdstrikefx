@@ -13,6 +13,35 @@ const strategyShort = {
   "TREND RELOAD CONTINUATION (TRC - FALCON)": "TRC-FALCON",
 };
 
+// ===== Short codes used in 2-strategy combination labels =====
+const COMBO_SHORT_CODES = ['BRC', 'HSS', 'LSR', 'TRC'];
+
+// Explicit full-name -> short-code mapping.
+// Add any remaining full strategy names here if they are not already
+// detected automatically (e.g. HSS).
+const COMBO_SHORT_NAMES = {
+  "BREAK RETEST CONTINUE (BRC - EAGLE)": "BRC",
+  "Liquidity Sweep Reversal (LSR - HAWK)": "LSR",
+  "TREND RELOAD CONTINUATION (TRC - FALCON)": "TRC",
+  // Example if HSS is stored with a full name:
+  // "HIGHER SWING STRUCTURE (HSS - ???)": "HSS",
+};
+
+const getComboShortName = (name) => {
+  if (!name) return '';
+  if (COMBO_SHORT_NAMES[name]) return COMBO_SHORT_NAMES[name];
+
+  // Detect a known short code inside the full name (e.g. "(BRC - EAGLE)")
+  const upper = String(name).toUpperCase();
+  for (const code of COMBO_SHORT_CODES) {
+    const re = new RegExp(`(^|[^A-Z])${code}([^A-Z]|$)`);
+    if (re.test(upper)) return code;
+  }
+
+  // Fallback to existing short map, then raw name
+  return strategyShort[name] || name;
+};
+
 const timeRangeOptions = [
   { label: 'Today', value: 'today' },
   { label: '3 Days', value: '3days' },
@@ -77,6 +106,26 @@ const Performance = () => {
     const set = new Set(allTradesForFilters.map(t => t.strategy));
     return ['All', ...Array.from(set).sort((a, b) => a.localeCompare(b))];
   }, [allTradesForFilters]);
+
+  // Build 2-strategy combination options (short codes: BRC, HSS, LSR, TRC)
+  const strategyFilterOptions = useMemo(() => {
+    const singles = uniqueStrategies.filter(s => s !== 'All');
+    const combos = [];
+    for (let i = 0; i < singles.length; i++) {
+      for (let j = i + 1; j < singles.length; j++) {
+        const a = singles[i];
+        const b = singles[j];
+        const shortA = getComboShortName(a);
+        const shortB = getComboShortName(b);
+        combos.push({
+          value: `combo::${a}||${b}`,
+          label: `${shortA} + ${shortB}`,
+        });
+      }
+    }
+    combos.sort((x, y) => x.label.localeCompare(y.label));
+    return { singles, combos };
+  }, [uniqueStrategies]);
 
   const uniqueSetups = useMemo(() => {
     const set = new Set(allTradesForFilters.map(t => `${t.pair}||${t.strategy}`));
@@ -146,9 +195,12 @@ const Performance = () => {
     };
   }, []);
 
-  // Fetch trades with optional pair/strategy filters
+  // Fetch trades with optional pair/strategy filters.
+  // Combo strategy values ("combo::A||B") are handled client-side.
   const fetchPeriodTrades = useCallback(async (range, startCustom, endCustom, pairFilter, strategyFilter) => {
     const { startDate, endDate } = buildDateFilter(range, startCustom, endCustom);
+    const isCombo = strategyFilter && strategyFilter.startsWith('combo::');
+
     const params = {
       startDate,
       endDate,
@@ -157,9 +209,19 @@ const Performance = () => {
       sortOrder: 'asc',
     };
     if (pairFilter && pairFilter !== 'All') params.pair = pairFilter;
-    if (strategyFilter && strategyFilter !== 'All') params.strategy = strategyFilter;
+    if (strategyFilter && strategyFilter !== 'All' && !isCombo) {
+      params.strategy = strategyFilter;
+    }
+
     const res = await getTrades(params);
-    return res.data.trades;
+    let trades = res.data.trades;
+
+    if (isCombo) {
+      const comboNames = strategyFilter.slice('combo::'.length).split('||');
+      trades = trades.filter(t => comboNames.includes(t.strategy));
+    }
+
+    return trades;
   }, [buildDateFilter]);
 
   // Load data whenever any filter changes
@@ -377,6 +439,17 @@ const Performance = () => {
     return null;
   };
 
+  // Display label for the currently selected strategy (short code for combos)
+  const strategyDisplayLabel = useMemo(() => {
+    if (selectedStrategy === 'All') return 'All';
+    if (selectedStrategy.startsWith('combo::')) {
+      const comboStr = selectedStrategy.slice('combo::'.length);
+      const [a, b] = comboStr.split('||');
+      return `${getComboShortName(a)} + ${getComboShortName(b)}`;
+    }
+    return selectedStrategy;
+  }, [selectedStrategy]);
+
   return (
     <div className="performance-container">
       <div className="performance-header">
@@ -421,8 +494,23 @@ const Performance = () => {
           </select>
         </label>
         <label>Strategy:
-          <select value={selectedStrategy} onChange={handleStrategyChange}>
-            {uniqueStrategies.map(s => <option key={s} value={s}>{s}</option>)}
+          <select
+            className="strategy-select"
+            value={selectedStrategy}
+            onChange={handleStrategyChange}
+            title={strategyDisplayLabel}
+          >
+            <option value="All">All</option>
+            {strategyFilterOptions.singles.map(s => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+            {strategyFilterOptions.combos.length > 0 && (
+              <optgroup label="2-Strategy Combinations">
+                {strategyFilterOptions.combos.map(combo => (
+                  <option key={combo.value} value={combo.value}>{combo.label}</option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </label>
         <label>Setup:

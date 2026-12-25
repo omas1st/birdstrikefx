@@ -82,6 +82,19 @@
   white-space: nowrap;
 }
 
+/* Cap the strategy select width so 2-strategy combo labels can't overflow */
+.filters select.strategy-select {
+  max-width: 220px;
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.filters optgroup {
+  color: #888;
+  font-style: normal;
+}
+
 /* Content area – fills remaining height, scrolls only if needed */
 .performance-content {
   flex: 1;
