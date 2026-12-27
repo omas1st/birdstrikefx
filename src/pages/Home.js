@@ -11,6 +11,7 @@ const BUTTONS = [
   { label: 'Performance', route: '/performance' },
   { label: 'Calendar', route: '/performance-calendar' },
   { label: 'Setup Statistics', route: '/setup-stats' },
+  { label: 'Compound Calculator', route: '/compound-calculator' },
 ];
 
 const Home = () => {

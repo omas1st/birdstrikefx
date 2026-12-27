@@ -11,6 +11,7 @@ import FinalAnalysis from './pages/FinalAnalysis';
 import Performance from './pages/Performance';
 import PerformanceCalendar from './pages/PerformanceCalendar';
 import SetupStats from './pages/SetupStats';
+import CompoundCalculator from './pages/CompoundCalculator';
 import './App.css';
 
 function App() {
@@ -30,6 +31,7 @@ function App() {
               <Route path="/performance" element={<Performance />} />
               <Route path="/performance-calendar" element={<PerformanceCalendar />} />
               <Route path="/setup-stats" element={<SetupStats />} />
+              <Route path="/compound-calculator" element={<CompoundCalculator />} />
             </Routes>
           </main>
         </div>
